@@ -11,6 +11,7 @@ scripts/google-apps-script/.gas-token.json
 AccessKey.csv
 client_secret*.json
 _tmp*
+portal/_test_*
 backups/
 ciocdo/
 

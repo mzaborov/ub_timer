@@ -5,6 +5,7 @@ require __DIR__ . '/inc/bootstrap.php';
 require __DIR__ . '/inc/icons.php';
 require __DIR__ . '/inc/nav.php';
 require __DIR__ . '/inc/org.php';
+require_once __DIR__ . '/inc/org_booklet.php';
 
 $orgError = '';
 $signupError = '';

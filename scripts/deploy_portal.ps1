@@ -40,7 +40,10 @@ $curlUser = "${userFtp}:${passFtp}"
 # Локальные черновики: в репо оставляем, на прод не выкладываем.
 $excludeFiles = @(
     "ring-preview.php",
-    "js/ring-preview.js"
+    "js/ring-preview.js",
+    "_test_booklet.php",
+    "_test_booklet.pdf",
+    "_test_qr.pdf"
 )
 $files = Get-ChildItem -Path $localRoot -Recurse -File
 Write-Host "=== Портал → $remoteDir ($($files.Count) файл(ов)) ===" -ForegroundColor Cyan

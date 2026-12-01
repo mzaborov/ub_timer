@@ -87,7 +87,7 @@ function org_events_dated(mysqli $db): array
     $notTpl = portal_not_template_slug_sql();
     $r = $db->query(
         "SELECT e.id, e.slug, e.title, e.event_type, e.starts_on, e.ends_on,
-                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id,
+                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id, e.logo_path,
                 p.full_name AS referee_name
          FROM events e
          LEFT JOIN people p ON p.id = e.referee_person_id
@@ -110,7 +110,7 @@ function org_event_load(mysqli $db, int $id): ?array
     }
     $st = $db->prepare(
         'SELECT e.id, e.slug, e.title, e.event_type, e.starts_on, e.ends_on,
-                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id,
+                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id, e.logo_path,
                 p.full_name AS referee_name
          FROM events e
          LEFT JOIN people p ON p.id = e.referee_person_id
@@ -884,7 +884,7 @@ function org_event_export_group(mysqli $db, int $eventId): array
     }
     $st = $db->prepare(
         'SELECT e.id, e.slug, e.title, e.event_type, e.starts_on, e.ends_on,
-                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id,
+                e.starts_at, e.ends_at, e.status, e.zoom_url, e.referee_person_id, e.logo_path,
                 p.full_name AS referee_name
          FROM events e
          LEFT JOIN people p ON p.id = e.referee_person_id
@@ -1696,6 +1696,63 @@ function org_events_handle_post(mysqli $db): array
     return ['error' => 'Неизвестное действие'];
 }
 
+function org_event_logo_default(string $type): ?string
+{
+    return match ($type) {
+        'новогоднее' => 'assets/event-newyear.jpg',
+        'купала' => 'assets/event-kupala.jpg',
+        default => null,
+    };
+}
+
+function org_event_logo_set(mysqli $db, int $eventId, ?string $path): void
+{
+    $st = $db->prepare('UPDATE events SET logo_path = ? WHERE id = ?');
+    $st->bind_param('si', $path, $eventId);
+    $st->execute();
+    $st->close();
+}
+
+function org_event_logo_upload(mysqli $db, int $eventId, ?string $current): array
+{
+    if (!isset($_FILES['event_logo']) || !is_array($_FILES['event_logo'])) {
+        return ['ok' => true, 'path' => $current];
+    }
+    $file = $_FILES['event_logo'];
+    $error = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if ($error === UPLOAD_ERR_NO_FILE) {
+        return ['ok' => true, 'path' => $current];
+    }
+    if ($error !== UPLOAD_ERR_OK) {
+        return ['ok' => false, 'error' => 'ошибка загрузки (код ' . $error . ')'];
+    }
+    if ((int)($file['size'] ?? 0) > 3 * 1024 * 1024) {
+        return ['ok' => false, 'error' => 'файл больше 3 МБ'];
+    }
+    $info = @getimagesize((string)$file['tmp_name']);
+    $mime = (string)($info['mime'] ?? '');
+    $ext = $mime === 'image/png' ? 'png' : ($mime === 'image/jpeg' ? 'jpg' : '');
+    if ($ext === '') {
+        return ['ok' => false, 'error' => 'нужен PNG или JPEG'];
+    }
+    $dir = __DIR__ . '/../uploads/events';
+    if (!is_dir($dir) && !mkdir($dir, 0775, true) && !is_dir($dir)) {
+        return ['ok' => false, 'error' => 'не удалось создать каталог uploads/events'];
+    }
+    $rel = 'uploads/events/' . $eventId . '.' . $ext;
+    if (!move_uploaded_file((string)$file['tmp_name'], __DIR__ . '/../' . $rel)) {
+        return ['ok' => false, 'error' => 'не удалось сохранить файл'];
+    }
+    if ($current !== null && $current !== $rel && str_starts_with($current, 'uploads/')) {
+        $old = __DIR__ . '/../' . ltrim($current, '/');
+        if (is_file($old)) {
+            @unlink($old);
+        }
+    }
+    org_event_logo_set($db, $eventId, $rel);
+    return ['ok' => true, 'path' => $rel];
+}
+
 function org_event_create(mysqli $db): array
 {
     $title = trim((string)($_POST['title'] ?? ''));
@@ -1757,8 +1814,15 @@ function org_event_create(mysqli $db): array
     if ($type === 'онлайн') {
         org_insert_empty_slots($db, $id, $start, 5);
     }
+    $logo = org_event_logo_default($type);
+    if ($logo !== null) {
+        org_event_logo_set($db, $id, $logo);
+    }
+    $upload = org_event_logo_upload($db, $id, $logo);
     org_event_staff_roles_sync($db, $id, org_norm_staff_roles($db, $_POST['org_role'] ?? []));
-    $_SESSION['org_flash'] = 'Мероприятие создано';
+    $_SESSION['org_flash'] = $upload['ok']
+        ? 'Мероприятие создано'
+        : ('Мероприятие создано, но логотип не загружен: ' . $upload['error']);
     return ['redirect' => org_event_url($id)];
 }
 
@@ -1850,7 +1914,10 @@ function org_event_save(mysqli $db): array
         $id,
         org_norm_staff_roles($db, $_POST['org_role'] ?? [], $keepRoles)
     );
-    $_SESSION['org_flash'] = 'Сохранено';
+    $upload = org_event_logo_upload($db, $id, (string)($ev['logo_path'] ?? ''));
+    $_SESSION['org_flash'] = $upload['ok']
+        ? 'Сохранено'
+        : ('Сохранено, но логотип не загружен: ' . $upload['error']);
     return ['redirect' => org_event_url($id)];
 }
 
@@ -2845,6 +2912,26 @@ function org_echo_reg_add_block(int $eventId, bool $withRoles): void
     echo '</form>';
 }
 
+function org_echo_print_docs(array $ev): void
+{
+    require_once __DIR__ . '/org_booklet.php';
+    $id = (int)($ev['id'] ?? 0);
+    if ($id <= 0) {
+        return;
+    }
+    echo '<section class="card org-print">';
+    echo '<h2>Печатные документы</h2>';
+    echo '<p class="muted">PDF для печати. Копии и брошюровка — рекомендация, в файл не попадают.</p>';
+    echo '<ul class="org-print-list">';
+    foreach (org_booklet_docs() as $key => $doc) {
+        $href = 'booklet.php?event=' . $id . '&amp;doc=' . rawurlencode((string)$key);
+        echo '<li><a href="' . $href . '">' . h((string)$doc['title']) . '</a>'
+            . '<span class="muted"> — ' . h((string)$doc['copies'])
+            . ($doc['booklet'] ? ', брошюровка' : ', без брошюровки') . '</span></li>';
+    }
+    echo '</ul></section>';
+}
+
 function portal_echo_org_events(mysqli $db, string $flash, string $error): void
 {
     $events = org_events_dated($db);
@@ -2912,6 +2999,9 @@ function portal_echo_org_events(mysqli $db, string $flash, string $error): void
         echo '<p class="muted">Выберите день в календаре или создайте мероприятие.</p>';
     }
     echo '</div>';
+    if ($selected) {
+        org_echo_print_docs($selected);
+    }
     if ($showRecs) {
         org_echo_plan_side($selected, $regs, $career, $duels);
     } elseif ($isTraining && $selected && ($selected['status'] ?? '') !== 'Отменено') {
@@ -3181,10 +3271,11 @@ function org_echo_attrs_form(?array $ev, array $people, mysqli $db, ?string $pre
         . ' data-train-label="Ведущий" data-default-label="Арбитр"';
     $roleMap = $isNew ? [] : org_event_role_person_map($db, (int)$ev['id']);
     $orgPool = org_event_orgs_map($db, array_values($roleMap));
+    $logoPath = $isNew ? (org_event_logo_default($type) ?? '') : (string)($ev['logo_path'] ?? '');
     echo '<section class="card org-attrs">';
     echo '<h2>' . ($isNew ? 'Новое мероприятие' : h($title))
         . (!$isNew && portal_event_is_test($ev) ? ' <span class="badge-test">тест</span>' : '') . '</h2>';
-    echo '<form method="post" class="org-attrs-form">';
+    echo '<form method="post" class="org-attrs-form" enctype="multipart/form-data">';
     portal_csrf_field();
     echo '<input type="hidden" name="action" value="' . ($isNew ? 'org_event_create' : 'org_event_save') . '">';
     if (!$isNew) {
@@ -3210,6 +3301,11 @@ function org_echo_attrs_form(?array $ev, array $people, mysqli $db, ?string $pre
     echo '<label>Ярлык <input name="slug" value="' . h($slug) . '"></label>';
     echo '<label>Zoom <input name="zoom_url" value="' . h($zoom) . '" placeholder="полный URL"'
         . org_need_fill_class($zoom === '') . '></label>';
+    echo '<label>Логотип для печатных документов <input type="file" name="event_logo" accept="image/png,image/jpeg"></label>';
+    if ($logoPath !== '') {
+        echo '<p class="org-logo-preview"><img src="' . h($logoPath) . '" alt="Логотип мероприятия"' 
+            . ' style="max-height:56px;max-width:180px"> <span class="muted">' . h($logoPath) . '</span></p>';
+    }
     if (!$isNew && $ev) {
         $regUrl = portal_register_url($ev);
         if ($regUrl !== '') {
