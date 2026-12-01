@@ -45,6 +45,10 @@ $excludeFiles = @(
     "_test_booklet.pdf",
     "_test_qr.pdf"
 )
+# Кеш шрифтов mPDF генерируется на сервере; в именах есть пробелы.
+$excludePrefixes = @(
+    "vendor/mpdf/mpdf/mpdf/tmp/"
+)
 $files = Get-ChildItem -Path $localRoot -Recurse -File
 Write-Host "=== Портал → $remoteDir ($($files.Count) файл(ов)) ===" -ForegroundColor Cyan
 foreach ($f in $files) {
@@ -53,7 +57,13 @@ foreach ($f in $files) {
         Write-Host "  skip $rel (только локально)" -ForegroundColor DarkGray
         continue
     }
-    $url = "ftp://$hostFtp/$remoteDir/$rel"
+    $skip = $false
+    foreach ($prefix in $excludePrefixes) {
+        if ($rel.StartsWith($prefix)) { $skip = $true; break }
+    }
+    if ($skip) { continue }
+    $relEncoded = ($rel.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $url = "ftp://$hostFtp/$remoteDir/$relEncoded"
     Write-Host "  $rel" -ForegroundColor Gray
     & curl.exe -s -S --ftp-create-dirs -T $f.FullName -u $curlUser $url
     if ($LASTEXITCODE -ne 0) {
