@@ -2182,7 +2182,7 @@ function org_slots_save(mysqli $db): array
     );
     $ordSt = $db->prepare('UPDATE duels SET sort_order=? WHERE id=? AND event_id=?');
     $sortPos = 0;
-    $seconds = [];
+    $gridPeople = [];
     foreach ($ids as $i => $rawId) {
         $did = (int)$rawId;
         if ($did <= 0) {
@@ -2211,11 +2211,17 @@ function org_slots_save(mysqli $db): array
         $p2 = (int)($p2s[$i] ?? 0);
         $s1 = $type === 'экспресс' ? 0 : (int)($s1s[$i] ?? 0);
         $s2 = $type === 'экспресс' ? 0 : (int)($s2s[$i] ?? 0);
+        if ($p1 > 0) {
+            $gridPeople[$p1]['play'] = true;
+        }
+        if ($p2 > 0) {
+            $gridPeople[$p2]['play'] = true;
+        }
         if ($s1 > 0) {
-            $seconds[$s1] = true;
+            $gridPeople[$s1]['second'] = true;
         }
         if ($s2 > 0) {
-            $seconds[$s2] = true;
+            $gridPeople[$s2]['second'] = true;
         }
         $lock = !empty($locks[$i]) ? 1 : 0;
         $st->bind_param('sssiisiiiiiii', $date, $type, $prep, $mins, $sid, $notes, $p1, $s1, $p2, $s2, $lock, $did, $eid);
@@ -2226,8 +2232,9 @@ function org_slots_save(mysqli $db): array
     $st->close();
     $ordSt->close();
 
-    // Секундантов, выбранных не из заявок, добавляем в заявки мероприятия.
-    if ($seconds) {
+    // Людей, поставленных в сетку вне заявок, добавляем в заявки мероприятия:
+    // иначе у них негде хранить отметку «подтвердил участие».
+    if ($gridPeople) {
         $regPids = [];
         foreach (org_event_regs($db, $eid) as $rr) {
             $rp = (int)($rr['id'] ?? 0);
@@ -2235,10 +2242,17 @@ function org_slots_save(mysqli $db): array
                 $regPids[$rp] = true;
             }
         }
-        foreach (array_keys($seconds) as $spid) {
-            if (!isset($regPids[$spid])) {
-                org_ensure_registration_for_second($db, $eid, (int)$spid);
-                $regPids[$spid] = true;
+        foreach ($gridPeople as $gpid => $roles) {
+            if ($gpid > 0 && !isset($regPids[$gpid])) {
+                org_ensure_registration(
+                    $db,
+                    $eid,
+                    (int)$gpid,
+                    'org_grid',
+                    !empty($roles['play']),
+                    !empty($roles['second'])
+                );
+                $regPids[$gpid] = true;
             }
         }
     }
@@ -2605,16 +2619,17 @@ function org_reg_confirm(mysqli $db): array
         return ['error' => 'Нельзя отметить подтверждение'];
     }
     $val = !empty($_POST['confirmed']) ? 1 : 0;
+    // Орг мог поставить в сетку человека вне заявок — создаём заявку, иначе
+    // отметке «подтвердил участие» негде сохраниться.
+    if ($val) {
+        org_ensure_registration($db, $eid, $pid, 'org_confirm', true, false);
+    }
     $st = $db->prepare(
         'UPDATE meeting_registrations SET org_confirmed=? WHERE event_id=? AND person_id=?'
     );
     $st->bind_param('iii', $val, $eid, $pid);
     $st->execute();
-    $n = $st->affected_rows;
     $st->close();
-    if ($n < 0) {
-        return ['error' => 'Заявка не найдена'];
-    }
     $name = '';
     $ns = $db->prepare('SELECT full_name FROM people WHERE id = ?');
     if ($ns) {
@@ -2630,10 +2645,26 @@ function org_reg_confirm(mysqli $db): array
     return ['redirect' => org_event_url($eid) . '#slots'];
 }
 
-/** Добавить заявку мероприятия человеку (напр. выбранному секунданту не из заявок). */
-function org_ensure_registration_for_second(mysqli $db, int $eventId, int $personId): void
-{
+/** Добавить заявку мероприятия человеку, поставленному в сетку вне заявок. */
+function org_ensure_registration(
+    mysqli $db,
+    int $eventId,
+    int $personId,
+    string $source,
+    bool $wantPlay = false,
+    bool $wantSecond = false
+): void {
     if ($eventId <= 0 || $personId <= 0) {
+        return;
+    }
+    $chk = $db->prepare(
+        'SELECT id FROM meeting_registrations WHERE event_id = ? AND person_id = ? LIMIT 1'
+    );
+    $chk->bind_param('ii', $eventId, $personId);
+    $chk->execute();
+    $exists = $chk->get_result()->fetch_assoc();
+    $chk->close();
+    if ($exists) {
         return;
     }
     $st = $db->prepare('SELECT full_name FROM people WHERE id = ?');
@@ -2645,13 +2676,13 @@ function org_ensure_registration_for_second(mysqli $db, int $eventId, int $perso
         return;
     }
     $name = (string)$row['full_name'];
-    $second = 1;
-    $src = 'org_second';
+    $play = $wantPlay ? 1 : 0;
+    $second = $wantSecond ? 1 : 0;
     $st = $db->prepare(
         'INSERT INTO meeting_registrations (event_id, person_id, full_name, wants_play, wants_judge, wants_second, source)
-         VALUES (?, ?, ?, 0, 0, ?, ?)'
+         VALUES (?, ?, ?, ?, 0, ?, ?)'
     );
-    $st->bind_param('iisis', $eventId, $personId, $name, $second, $src);
+    $st->bind_param('iiisis', $eventId, $personId, $name, $play, $second, $source);
     $st->execute();
     $st->close();
 }
@@ -3631,12 +3662,10 @@ function org_echo_slots_card(
         }
     }
     $confirmBox = static function (int $pid) use ($confirmed): string {
-        if ($pid <= 0) {
-            return '';
-        }
-        return '<label class="org-confirm" title="Подтвердил участие">'
-            . '<input type="checkbox" class="org-confirm-box" data-pid="' . $pid . '"'
-            . (isset($confirmed[$pid]) ? ' checked' : '')
+        return '<label class="org-confirm" title="Подтвердил участие"'
+            . ($pid > 0 ? '' : ' style="display:none"') . '>'
+            . '<input type="checkbox" class="org-confirm-box" data-pid="' . ($pid > 0 ? $pid : '') . '"'
+            . ($pid > 0 && isset($confirmed[$pid]) ? ' checked' : '')
             . ' aria-label="Подтвердил участие"></label>';
     };
     $peopleJs = [];
@@ -3645,6 +3674,7 @@ function org_echo_slots_card(
             'id' => (int)$pid,
             'name' => (string)$fio,
             'applied' => isset($applied[(int)$pid]),
+            'confirmed' => isset($confirmed[(int)$pid]),
         ];
     }
     echo '<script type="application/json" id="org-events-json">'

@@ -487,6 +487,34 @@
       }
     }
 
+    function syncConfirm() {
+      if (kind !== 'person') {
+        return;
+      }
+      var cell = wrap.closest('.org-player-cell');
+      var label = cell ? cell.querySelector('.org-confirm') : null;
+      if (!label) {
+        return;
+      }
+      var box = label.querySelector('.org-confirm-box');
+      if (!box) {
+        return;
+      }
+      var id = parseInt(hidden.value, 10) || 0;
+      if (!id) {
+        box.checked = false;
+        box.setAttribute('data-pid', '');
+        label.style.display = 'none';
+        return;
+      }
+      var p = people.find(function (x) {
+        return x.id === id;
+      });
+      box.setAttribute('data-pid', String(id));
+      box.checked = !!(p && p.confirmed);
+      label.style.display = '';
+    }
+
     if (view) {
       var viewClickTimer = null;
       view.addEventListener('click', function (e) {
@@ -565,6 +593,7 @@
       hidden.value = String(it.id || 0);
       input.value = it.label || '';
       close();
+      syncConfirm();
       if (view) {
         syncView();
         endEdit();
@@ -599,6 +628,7 @@
           hidden.value = '0';
           input.value = '';
           close();
+          syncConfirm();
           if (view) {
             syncView();
             endEdit();
@@ -634,6 +664,7 @@
           hidden.value = '0';
         }
       }
+      syncConfirm();
       shown();
     });
     input.addEventListener('focus', shown);
@@ -644,6 +675,7 @@
             hidden.value = editOrig.id;
             input.value = editOrig.label;
           }
+          syncConfirm();
           syncView();
           endEdit();
         }
@@ -683,6 +715,7 @@
         }
         if (!id) {
           input.value = '';
+          syncConfirm();
           return;
         }
         var pool = kind === 'sit' ? situations : people;
@@ -690,6 +723,7 @@
           return x.id === id;
         });
         input.value = found ? found.label || found.name || '' : '';
+        syncConfirm();
         if (view) {
           syncView();
           endEdit();
@@ -1053,6 +1087,12 @@
         }).then(function (res) {
           if (res && res.error) {
             throw new Error(res.error);
+          }
+          var person = people.find(function (p) {
+            return String(p.id) === String(pid);
+          });
+          if (person) {
+            person.confirmed = box.checked;
           }
           refreshSummary();
         }).catch(function (e) {
