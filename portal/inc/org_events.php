@@ -2999,19 +2999,19 @@ function portal_echo_org_events(mysqli $db, string $flash, string $error): void
         echo '<p class="muted">Выберите день в календаре или создайте мероприятие.</p>';
     }
     echo '</div>';
-    if ($selected) {
-        org_echo_print_docs($selected);
-    }
     if ($showRecs) {
         org_echo_plan_side($selected, $regs, $career, $duels);
     } elseif ($isTraining && $selected && ($selected['status'] ?? '') !== 'Отменено') {
         org_echo_event_participants($selected, $regs, $people);
     }
     echo '</div>';
-    if ($selected && !org_event_is_planned($selected)) {
+    if ($selected) {
         echo '<div class="org-ev-bottom">';
-        org_echo_google_grid($selected, $duels);
-        org_echo_sit_labels_form($selected, $duels, $people, $db);
+        if (!org_event_is_planned($selected)) {
+            org_echo_google_grid($selected, $duels);
+            org_echo_sit_labels_form($selected, $duels, $people, $db);
+        }
+        org_echo_print_docs($selected);
         echo '</div>';
     }
     echo '</div>';

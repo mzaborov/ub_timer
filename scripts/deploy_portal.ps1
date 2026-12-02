@@ -40,10 +40,7 @@ $curlUser = "${userFtp}:${passFtp}"
 # Локальные черновики: в репо оставляем, на прод не выкладываем.
 $excludeFiles = @(
     "ring-preview.php",
-    "js/ring-preview.js",
-    "_test_booklet.php",
-    "_test_booklet.pdf",
-    "_test_qr.pdf"
+    "js/ring-preview.js"
 )
 # Кеш шрифтов mPDF генерируется на сервере; в именах есть пробелы.
 $excludePrefixes = @(
@@ -54,6 +51,10 @@ Write-Host "=== Портал → $remoteDir ($($files.Count) файл(ов)) ===
 foreach ($f in $files) {
     $rel = $f.FullName.Substring($localRoot.Length + 1).Replace('\', '/')
     if ($excludeFiles -contains $rel) {
+        Write-Host "  skip $rel (только локально)" -ForegroundColor DarkGray
+        continue
+    }
+    if ($f.Name -like '_test_*') {
         Write-Host "  skip $rel (только локально)" -ForegroundColor DarkGray
         continue
     }
@@ -93,7 +94,9 @@ foreach ($rel in $sharedInc) {
 # Черновик ring-preview не должен оставаться на проде (локальный файл не трогаем).
 $removeFromProd = @(
     "ring-preview.php",
-    "js/ring-preview.js"
+    "js/ring-preview.js",
+    "_test_bank.pdf",
+    "_test_players.pdf"
 )
 foreach ($rel in $removeFromProd) {
     $dirPart = Split-Path $rel -Parent
