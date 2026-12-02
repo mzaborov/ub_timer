@@ -66,10 +66,15 @@ foreach ($f in $files) {
     $relEncoded = ($rel.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
     $url = "ftp://$hostFtp/$remoteDir/$relEncoded"
     Write-Host "  $rel" -ForegroundColor Gray
-    & curl.exe -s -S --ftp-create-dirs -T $f.FullName -u $curlUser $url
-    if ($LASTEXITCODE -ne 0) {
+    $ok = $false
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        & curl.exe -s -S --ftp-create-dirs -T $f.FullName -u $curlUser $url
+        if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+        Start-Sleep -Milliseconds 500
+    }
+    if (-not $ok) {
         Write-Host "Ошибка: $rel" -ForegroundColor Red
-        exit $LASTEXITCODE
+        exit 1
     }
 }
 
@@ -83,10 +88,15 @@ foreach ($rel in $sharedInc) {
     if (Test-Path $local) {
         $url = "ftp://$hostFtp/$remoteDir/$rel"
         Write-Host "  $rel (общий)" -ForegroundColor Gray
-        & curl.exe -s -S --ftp-create-dirs -T $local -u $curlUser $url
-        if ($LASTEXITCODE -ne 0) {
+        $ok = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & curl.exe -s -S --ftp-create-dirs -T $local -u $curlUser $url
+            if ($LASTEXITCODE -eq 0) { $ok = $true; break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (-not $ok) {
             Write-Host "Ошибка: $rel" -ForegroundColor Red
-            exit $LASTEXITCODE
+            exit 1
         }
     }
 }
