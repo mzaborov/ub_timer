@@ -3168,8 +3168,9 @@ function org_echo_attrs_read(mysqli $db, array $ev): void
     $times = portal_event_time_range($ev);
     org_dl('Когда', trim($dates . ' ' . $times));
     org_dl('Ярлык', (string)($ev['slug'] ?? ''));
+    $isOnline = ($ev['event_type'] ?? '') === 'онлайн';
     if ($zoom !== '') {
-        echo '<div><dt>Zoom</dt><dd><a href="' . h($zoom) . '" target="_blank" rel="noopener">' . h($zoom) . '</a></dd></div>';
+        echo '<div><dt>' . ($isOnline ? 'Zoom' : 'Трансляция') . '</dt><dd><a href="' . h($zoom) . '" target="_blank" rel="noopener">' . h($zoom) . '</a></dd></div>';
     }
     $regUrl = portal_register_url($ev);
     if ($regUrl !== '') {
@@ -3259,10 +3260,13 @@ function org_echo_attrs_form(?array $ev, array $people, mysqli $db, ?string $pre
     $end = $isNew ? ($preDate ?? '') : portal_event_date_end($ev);
     $stAt = $isNew ? '11:00' : portal_event_clock($ev ?? [], 'start');
     $enAt = $isNew ? '13:30' : portal_event_clock($ev ?? [], 'end');
-    $zoom = $isNew ? org_default_zoom() : (string)($ev['zoom_url'] ?? '');
-    if ($zoom === '' && ($isNew || ($ev['event_type'] ?? '') === 'онлайн')) {
+    $isOnline = $type === 'онлайн';
+    $zoom = $isNew ? ($isOnline ? org_default_zoom() : '') : (string)($ev['zoom_url'] ?? '');
+    if ($zoom === '' && $isOnline) {
         $zoom = org_default_zoom();
     }
+    $zoomLabel = $isOnline ? 'Zoom' : 'Трансляция';
+    $zoomPlaceholder = $isOnline ? 'полный URL' : 'ссылка на трансляцию (если есть)';
     $ref = $isNew ? 0 : (int)($ev['referee_person_id'] ?? 0);
     $referees = org_referees_map($db, 0, '') + org_referees_map($db, 0, 'обучение');
     $arbiterIds = array_keys(org_referees_map($db, 0, ''));
@@ -3300,8 +3304,11 @@ function org_echo_attrs_form(?array $ev, array $people, mysqli $db, ?string $pre
     echo '<label>Начало <input type="time" name="starts_at" value="' . h($stAt) . '"></label>';
     echo '<label>Конец <input type="time" name="ends_at" value="' . h($enAt) . '"></label>';
     echo '<label>Ярлык <input name="slug" value="' . h($slug) . '"></label>';
-    echo '<label>Zoom <input name="zoom_url" value="' . h($zoom) . '" placeholder="полный URL"'
-        . org_need_fill_class($zoom === '') . '></label>';
+    echo '<label><span class="org-zoom-label">' . h($zoomLabel) . '</span>'
+        . ' <input name="zoom_url" value="' . h($zoom) . '" placeholder="' . h($zoomPlaceholder) . '"'
+        . ' data-default-zoom="' . h(org_default_zoom()) . '"'
+        . ($isOnline ? org_need_fill_class($zoom === '') : '')
+        . '></label>';
     echo '<label>Логотип для печатных документов <input type="file" name="event_logo" accept="image/png,image/jpeg"></label>';
     if ($logoPath !== '') {
         echo '<p class="org-logo-preview"><img src="' . h($logoPath) . '" alt="Логотип мероприятия"' 

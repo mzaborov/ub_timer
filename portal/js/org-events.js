@@ -245,12 +245,31 @@
       var zoom = form.querySelector('[name="zoom_url"]');
       var ref = form.querySelector('[name="referee_person_id"]');
       var plan = form.querySelector('[name="org_role[планированиеМероприятия]"]');
+      var isOnline = !typeSel || typeSel.value === 'онлайн';
       var isTrain = typeSel && typeSel.value === 'обучение';
       markNeedFill(title, title && !String(title.value || '').trim());
       markNeedFill(date, date && !date.value);
-      markNeedFill(zoom, zoom && !String(zoom.value || '').trim());
+      markNeedFill(zoom, zoom && isOnline && !String(zoom.value || '').trim());
       markNeedFill(ref, ref && !isTrain && (!ref.value || ref.value === '0'));
       markNeedFill(plan, plan && (!plan.value || plan.value === '0'));
+      var zoomLabel = form.querySelector('.org-zoom-label');
+      if (zoomLabel) {
+        zoomLabel.textContent = isOnline ? 'Zoom' : 'Трансляция';
+      }
+      if (zoom) {
+        zoom.placeholder = isOnline ? 'полный URL' : 'ссылка на трансляцию (если есть)';
+      }
+    }
+    if (typeSel) {
+      typeSel.addEventListener('change', function () {
+        var zoom = form.querySelector('[name="zoom_url"]');
+        if (zoom && typeSel.value !== 'онлайн') {
+          var def = zoom.getAttribute('data-default-zoom') || '';
+          if (def && String(zoom.value || '').trim() === def) {
+            zoom.value = '';
+          }
+        }
+      });
     }
     form.addEventListener('input', refresh);
     form.addEventListener('change', refresh);
