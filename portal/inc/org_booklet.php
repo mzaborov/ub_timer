@@ -210,14 +210,17 @@ function org_booklet_roles_html(string $rolesJson, string $type): string
     return '<div class="roles"><div class="roles-h">Роли и интересы</div>' . $items . '</div>';
 }
 
-function org_booklet_situation_html(array $row, int $seq): string
+function org_booklet_situation_html(array $row, int $seq, ?float $pt = null): string
 {
     $code = trim((string)($row['code'] ?? ''));
     $num = $row['num'] !== null && $row['num'] !== '' ? (string)$row['num'] : '';
     $type = (string)($row['duel_type'] ?? '');
     $desc = (string)($row['description'] ?? '');
     $original = $num !== '' ? $num : $code;
-    $html = '<div class="sit">';
+    $style = $pt !== null && abs($pt - 10.0) > 0.01 ? ' style="font-size:' . $pt . 'pt"' : '';
+    $tocLabel = 'Ситуация ' . $seq . ($code !== '' ? ' — ' . $code : ($original !== '' ? ' (' . $original . ')' : ''));
+    $html = '<div class="sit"' . $style . '>';
+    $html .= '<tocentry content="' . htmlspecialchars($tocLabel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" level="1" />';
     $html .= '<div class="sit-h">Ситуация ' . $seq
         . ($original !== '' ? ' <span class="sit-orig">(' . htmlspecialchars($original, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ')</span>' : '')
         . '</div>';
@@ -264,14 +267,14 @@ function org_booklet_collegia_html(array $collegia): string
 function org_booklet_header_html(string $center, string $yaiti, string $eventLogo): string
 {
     $html = '<table class="hdr" width="100%"><tr>';
-    $html .= '<td class="hdr-l" width="18%">';
+    $html .= '<td class="hdr-l" width="22%">';
     if ($yaiti !== '') {
-        $html .= '<img src="' . htmlspecialchars($yaiti, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" height="18">';
+        $html .= '<img src="' . htmlspecialchars($yaiti, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" height="9mm">';
     }
-    $html .= '</td><td class="hdr-c" width="64%">'
-        . htmlspecialchars($center, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td><td class="hdr-r" width="18%">';
+    $html .= '</td><td class="hdr-c" width="56%">'
+        . htmlspecialchars($center, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td><td class="hdr-r" width="22%">';
     if ($eventLogo !== '') {
-        $html .= '<img src="' . htmlspecialchars($eventLogo, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" height="24">';
+        $html .= '<img src="' . htmlspecialchars($eventLogo, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" height="12mm">';
     }
     $html .= '</td></tr></table>';
     return $html;
@@ -348,7 +351,7 @@ function org_booklet_parts(mysqli $db, array $event, string $docId): array
 
     if ($docId === 'qr') {
         return [[
-            'html' => $cover . '<pagebreak />' . org_booklet_qr_sheet_html($event),
+            'html' => org_booklet_qr_sheet_html($event),
             'header' => null,
         ]];
     }
@@ -381,17 +384,21 @@ function org_booklet_parts(mysqli $db, array $event, string $docId): array
     }
 
     $seq = 0;
+    $firstGroup = true;
     foreach ($grouped as $type => $rows) {
         $label = org_booklet_type_label((string)$type);
-        $html = '<pagebreak /><div class="situations">';
+        $break = ($firstGroup && !$collegia) ? '' : '<pagebreak />';
+        $html = $break . '<div class="situations">';
         $html .= '<h1 class="sec"><tocentry content="' . htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" level="0" />'
             . htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</h1>';
         foreach ($rows as $row) {
             $seq++;
-            $html .= org_booklet_situation_html($row, $seq);
+            $pt = org_booklet_situation_pt($row, $label);
+            $html .= org_booklet_situation_html($row, $seq, $pt);
         }
         $html .= '</div>';
         $parts[] = ['html' => $html, 'header' => $center];
+        $firstGroup = false;
     }
 
     return $parts;
@@ -425,14 +432,14 @@ function org_booklet_css(): string
     .collegia h1.sec { }
     .collegia-photo { text-align: center; margin: 4mm 0 6mm 0; }
     .sit { border: 0.3mm solid #bbb; padding: 4mm; margin-bottom: 7mm; page-break-inside: avoid; }
-    .sit-h { font-size: 13pt; font-weight: bold; }
+    .sit-h { font-size: 1.3em; font-weight: bold; }
     .sit-orig { font-weight: normal; color: #666; }
-    .sit-code { font-size: 9pt; color: #666; margin-top: 0.5mm; }
+    .sit-code { font-size: 0.9em; color: #666; margin-top: 0.5mm; }
     .sit-desc { margin-top: 3mm; line-height: 1.35; }
     .sit-desc p { margin: 0 0 2mm 0; }
     .roles { margin-top: 3mm; border-top: 0.3mm solid #ddd; padding-top: 2mm; }
-    .roles-h { font-weight: bold; font-size: 9.5pt; color: #1d4f91; margin-bottom: 1mm; }
-    .role { margin: 0 0 1.5mm 0; font-size: 9.5pt; }
+    .roles-h { font-weight: bold; font-size: 0.95em; color: #1d4f91; margin-bottom: 1mm; }
+    .role { margin: 0 0 1.5mm 0; font-size: 0.95em; }
     .memo-lead { margin: 0; }
     .memo-say { color: #c00000; font-weight: bold; margin: 1mm 0 3mm 0; line-height: 1.3; }
     .memo-text { margin: 0 0 2mm 0; line-height: 1.35; }
@@ -446,6 +453,44 @@ function org_booklet_css(): string
     table.crit tr { page-break-inside: avoid; }
     .muted { color: #888; }
     ';
+}
+
+function org_booklet_mpdf(): \Mpdf\Mpdf
+{
+    return new \Mpdf\Mpdf([
+        'mode' => 'utf-8',
+        'format' => 'A4',
+        'default_font' => 'dejavusans',
+        'tempDir' => __DIR__ . '/../vendor/mpdf/mpdf/mpdf/tmp',
+        'basepath' => __DIR__ . '/..',
+        'margin_top' => 30,
+        'margin_header' => 8,
+        'margin_bottom' => 16,
+        'margin_footer' => 8,
+    ]);
+}
+
+function org_booklet_situation_pt(array $row, string $label): ?float
+{
+    if (!class_exists('\\Mpdf\\Mpdf')) {
+        return null;
+    }
+    $plain = strip_tags((string)($row['description'] ?? '')) . (string)($row['roles_json'] ?? '');
+    if (mb_strlen($plain) < 1100) {
+        return null;
+    }
+    $labelHtml = htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    foreach ([10.0, 9.5, 9.0, 8.5, 8.0, 7.5] as $pt) {
+        $mpdf = org_booklet_mpdf();
+        $mpdf->WriteHTML('<style>' . org_booklet_css() . '</style>');
+        $mpdf->WriteHTML('<h1 class="sec">' . $labelHtml . '</h1>' . org_booklet_situation_html($row, 1, $pt));
+        $fits = $mpdf->page === 1 && $mpdf->y < $mpdf->PageBreakTrigger;
+        unset($mpdf);
+        if ($fits) {
+            return $pt < 9.99 ? $pt : null;
+        }
+    }
+    return 7.5;
 }
 
 function org_booklet_output(mysqli $db, int $eventId, string $docId): void
@@ -465,6 +510,9 @@ function org_booklet_output(mysqli $db, int $eventId, string $docId): void
         echo 'Не установлен mPDF.';
         return;
     }
+    @ini_set('memory_limit', '256M');
+    @set_time_limit(180);
+    require_once $vendor;
     $parts = org_booklet_parts($db, $event, $docId);
     if (isset($parts['error'])) {
         http_response_code(409);
@@ -473,20 +521,7 @@ function org_booklet_output(mysqli $db, int $eventId, string $docId): void
         return;
     }
 
-    @ini_set('memory_limit', '256M');
-    @set_time_limit(180);
-    require_once $vendor;
-    $mpdf = new \Mpdf\Mpdf([
-        'mode' => 'utf-8',
-        'format' => 'A4',
-        'default_font' => 'dejavusans',
-        'tempDir' => __DIR__ . '/../vendor/mpdf/mpdf/mpdf/tmp',
-        'basepath' => __DIR__ . '/..',
-        'margin_top' => 30,
-        'margin_header' => 8,
-        'margin_bottom' => 16,
-        'margin_footer' => 8,
-    ]);
+    $mpdf = org_booklet_mpdf();
     $mpdf->SetTitle((string)$doc['title']);
     $mpdf->WriteHTML('<style>' . org_booklet_css() . '</style>');
     $yaiti = org_booklet_yaiti_logo();
