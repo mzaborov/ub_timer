@@ -1072,7 +1072,8 @@ body.page-org a.org-export-btn:hover {
   .org-ev-attrs { order: 2; }
   .org-slots-card { order: 3; }
   .org-plan-side { order: 4; }
-  .org-ev-bottom { grid-column: 1; order: 5; }
+  .org-print { order: 5; }
+  .org-ev-bottom { grid-column: 1; order: 6; }
 }
 
 .org-gg tr.gg-rev td {

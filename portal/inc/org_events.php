@@ -2983,6 +2983,9 @@ function portal_echo_org_events(mysqli $db, string $flash, string $error): void
     if ($showRecs) {
         org_echo_slots_card($selected, $duels, $regs, $people, $db, $metrics);
     }
+    if ($selected && org_event_is_planned($selected)) {
+        org_echo_print_docs($selected);
+    }
     echo '</div>';
     echo '<div class="org-splitter" data-org-resize="side" role="separator" aria-orientation="vertical" tabindex="0" title="Потяните, чтобы изменить ширину"></div>';
     echo '<div class="org-ev-col org-ev-col-side">';
@@ -3005,12 +3008,10 @@ function portal_echo_org_events(mysqli $db, string $flash, string $error): void
         org_echo_event_participants($selected, $regs, $people);
     }
     echo '</div>';
-    if ($selected) {
+    if ($selected && !org_event_is_planned($selected)) {
         echo '<div class="org-ev-bottom">';
-        if (!org_event_is_planned($selected)) {
-            org_echo_google_grid($selected, $duels);
-            org_echo_sit_labels_form($selected, $duels, $people, $db);
-        }
+        org_echo_google_grid($selected, $duels);
+        org_echo_sit_labels_form($selected, $duels, $people, $db);
         org_echo_print_docs($selected);
         echo '</div>';
     }
