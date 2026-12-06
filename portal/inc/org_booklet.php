@@ -210,23 +210,30 @@ function org_booklet_roles_html(string $rolesJson, string $type): string
     return '<div class="roles"><div class="roles-h">Роли и интересы</div>' . $items . '</div>';
 }
 
+function org_booklet_sit_parts(string $code): array
+{
+    $code = trim($code);
+    if ($code !== '' && preg_match('/^(\d+[a-zA-Zа-яА-ЯёЁ]*)\s*[-–—]\s*(.+)$/u', $code, $m)) {
+        return [trim($m[1]), trim($m[2])];
+    }
+    return ['', $code];
+}
+
 function org_booklet_situation_html(array $row, int $seq, ?float $pt = null): string
 {
     $code = trim((string)($row['code'] ?? ''));
-    $num = $row['num'] !== null && $row['num'] !== '' ? (string)$row['num'] : '';
+    $num = $row['num'] !== null && $row['num'] !== '' ? (string)(int)$row['num'] : '';
     $type = (string)($row['duel_type'] ?? '');
     $desc = (string)($row['description'] ?? '');
-    $original = $num !== '' ? $num : $code;
+    [$codeNum, $name] = org_booklet_sit_parts($code);
+    $numLabel = $codeNum !== '' ? $codeNum : $num;
+    $title = $numLabel !== ''
+        ? 'Ситуация ' . $numLabel . ($name !== '' ? ' — ' . $name : '')
+        : ($name !== '' ? $name : 'Ситуация');
     $style = $pt !== null && abs($pt - 10.0) > 0.01 ? ' style="font-size:' . $pt . 'pt"' : '';
-    $tocLabel = 'Ситуация ' . $seq . ($code !== '' ? ' — ' . $code : ($original !== '' ? ' (' . $original . ')' : ''));
     $html = '<div class="sit"' . $style . '>';
-    $html .= '<tocentry content="' . htmlspecialchars($tocLabel, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" level="1" />';
-    $html .= '<div class="sit-h">Ситуация ' . $seq
-        . ($original !== '' ? ' <span class="sit-orig">(' . htmlspecialchars($original, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ')</span>' : '')
-        . '</div>';
-    if ($code !== '') {
-        $html .= '<div class="sit-code">' . htmlspecialchars($code, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
-    }
+    $html .= '<tocentry content="' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '" level="1" />';
+    $html .= '<div class="sit-h">' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</div>';
     if (trim($desc) !== '') {
         $html .= '<div class="sit-desc">' . $desc . '</div>';
     }
