@@ -58,7 +58,7 @@ function org_vc_load_event(mysqli $db, int $eventId): ?array
 
 function org_vc_duels(mysqli $db, int $eventId): array
 {
-    $sql = 'SELECT d.id, d.sort_order, d.duel_type, d.round_minutes,
+    $sql = 'SELECT d.id, d.sort_order, d.duel_date, d.duel_type, d.round_minutes,
                    s.code AS sit_code, s.num AS sit_num,
                    p1.full_name AS p1_name, p2.full_name AS p2_name
             FROM duels d
@@ -77,9 +77,14 @@ function org_vc_duels(mysqli $db, int $eventId): array
         if ($row['sit_num'] !== null && $row['sit_num'] !== '') {
             $sit = trim($sit . ' ' . (string)$row['sit_num']);
         }
+        $dd = trim((string)($row['duel_date'] ?? ''));
+        if ($dd === '0000-00-00') {
+            $dd = '';
+        }
         $out[] = [
             'duelId' => (int)$row['id'],
             'order' => (int)$row['sort_order'],
+            'date' => $dd,
             'type' => (string)$row['duel_type'],
             'roundMinutes' => (int)$row['round_minutes'],
             'situation' => $sit,
@@ -274,6 +279,7 @@ function org_vc_payload(array $event, array $duels, array $protocol, array $vide
         $outDuels[] = [
             'duelId' => $did,
             'order' => (int)$d['order'],
+            'date' => (string)($d['date'] ?? ''),
             'type' => (string)$d['type'],
             'roundMinutes' => (int)$d['roundMinutes'],
             'situation' => (string)$d['situation'],

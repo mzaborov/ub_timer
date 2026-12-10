@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 
@@ -18,6 +19,7 @@ class Duel:
     base_end: float = 0.0
     source: str = "guess"
     include: bool = True
+    date: str = ""
 
     @property
     def label(self) -> str:
@@ -59,6 +61,9 @@ class EventState:
         for item in data.get("duels") or []:
             proto_start = item.get("protoStartMs")
             proto_end = item.get("protoEndMs")
+            duel_date = str(item.get("date") or "").strip()
+            if not duel_date and proto_start:
+                duel_date = datetime.fromtimestamp(int(proto_start) / 1000.0).strftime("%Y-%m-%d")
             if rec and proto_start:
                 start = (int(proto_start) - rec) / 1000.0
                 if proto_end:
@@ -86,6 +91,7 @@ class EventState:
                     base_start=start,
                     base_end=end,
                     source=source,
+                    date=duel_date,
                 )
             )
             cursor = end
@@ -122,6 +128,58 @@ class EventState:
         self.recording_start_ms = int(round(last_end - duration_sec * 1000.0 + tail_sec * 1000.0))
         self.recording_start_source = "auto"
         self.recompute_base_times(tail_sec)
+        return True
+
+    def dates(self) -> list[str]:
+        seen: list[str] = []
+        for duel in self.duels:
+            day = duel.date or self.date
+            if day and day not in seen:
+                seen.append(day)
+        return sorted(seen)
+
+    def duels_for_day(self, day: str) -> list[Duel]:
+        if not day:
+            return list(self.duels)
+        return [duel for duel in self.duels if (duel.date or self.date) == day]
+
+    def recompute_day(self, day: str, tail_sec: float = 5.0) -> None:
+        rec = self.recording_start_ms
+        cursor = 0.0
+        for duel in self.duels_for_day(day):
+            if rec and duel.proto_start_ms:
+                start = (duel.proto_start_ms - rec) / 1000.0
+                if duel.proto_end_ms:
+                    end = (duel.proto_end_ms - rec) / 1000.0 + tail_sec
+                else:
+                    end = start + 600.0
+                duel.source = "proto"
+            else:
+                start = max(cursor, 0.0)
+                end = max(start + 20.0, duel.base_end)
+                duel.source = duel.source if duel.source == "manual" else "guess"
+            duel.base_start = max(0.0, start)
+            duel.base_end = max(duel.base_start + 1.0, end)
+            cursor = duel.base_end
+
+    def auto_calibrate_day(
+        self, day: str, duration_sec: float, tail_sec: float = 5.0, force: bool = False
+    ) -> bool:
+        """Выровнять старт записи одного дня по его последнему решению протокола."""
+        if not day:
+            return self.auto_calibrate(duration_sec, tail_sec, force)
+        if not force and self.recording_start_source in ("manual", "qr", "json"):
+            return False
+        if not duration_sec or duration_sec <= 0:
+            return False
+        last_end = max(
+            (duel.proto_end_ms or 0 for duel in self.duels_for_day(day)), default=0
+        )
+        if not last_end:
+            return False
+        self.recording_start_ms = int(round(last_end - duration_sec * 1000.0 + tail_sec * 1000.0))
+        self.recording_start_source = "auto"
+        self.recompute_day(day, tail_sec)
         return True
 
     @classmethod

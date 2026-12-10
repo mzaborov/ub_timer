@@ -104,6 +104,13 @@ def _fmt_time(seconds: float) -> str:
     return f"{h}:{m:02d}:{s:06.3f}" if h else f"{m:02d}:{s:06.3f}"
 
 
+def _fmt_day(day: str) -> str:
+    try:
+        return datetime.strptime(day, "%Y-%m-%d").strftime("%d.%m.%Y")
+    except ValueError:
+        return day or "—"
+
+
 class SettingsDialog(QDialog):
     def __init__(self, cfg: AppConfig, parent=None) -> None:
         super().__init__(parent)
@@ -112,10 +119,6 @@ class SettingsDialog(QDialog):
         self.cfg = cfg
         form = QFormLayout(self)
 
-        self.api_base = QLineEdit(cfg.api_base)
-        self.token = QLineEdit(cfg.token)
-        self.token.setEchoMode(QLineEdit.Password)
-        self.token.setPlaceholderText("Токен доступа (org-пароль или отдельный токен)")
         self.cache_dir = QLineEdit(cfg.cache_dir)
         self.output_dir = QLineEdit(cfg.output_dir)
         self.mpv_path = QLineEdit(cfg.libmpv_path)
@@ -135,8 +138,6 @@ class SettingsDialog(QDialog):
             self.preset.addItem(cfg.preset)
         self.preset.setCurrentText(cfg.preset)
 
-        form.addRow("Адрес портала", self.api_base)
-        form.addRow("Токен", self.token)
         form.addRow("Кэш видео", self._path_row(self.cache_dir))
         form.addRow("Папка результатов", self._path_row(self.output_dir))
         form.addRow("libmpv-2.dll", self._file_row(self.mpv_path, "libmpv-2.dll"))
@@ -146,8 +147,9 @@ class SettingsDialog(QDialog):
         form.addRow("Пресет x264", self.preset)
 
         hint = QLabel(
-            "Токен хранится локально в %APPDATA%\\ub-timer-videocut\\config.json. "
-            "Для доступа к событиям используется тот же пароль org-раздела, если отдельный токен не задан."
+            "Доступ к порталу берётся из окружения (UB_VIDEOCUT_TOKEN или "
+            "PORTAL_ORG_PASSWORD) либо из kvault (PORTAL_ORG_PASSWORD). "
+            "В настройках и в config.json токен не хранится."
         )
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -191,8 +193,6 @@ class SettingsDialog(QDialog):
 
     def result_config(self) -> AppConfig:
         cfg = AppConfig(**self.cfg.__dict__)
-        cfg.api_base = self.api_base.text().strip().rstrip("/")
-        cfg.token = self.token.text().strip()
         cfg.cache_dir = self.cache_dir.text().strip()
         cfg.output_dir = self.output_dir.text().strip()
         cfg.libmpv_path = self.mpv_path.text().strip()
@@ -234,6 +234,8 @@ class MainWindow(QMainWindow):
         self.selected = -1
         self.active_edge = "start"
         self.shift = 0.0
+        self.day = ""
+        self.day_starts: dict[str, int] = {}
         self.duration = 0.0
         self.fps = 25.0
         self.keyframes: list[float] = []
@@ -243,6 +245,7 @@ class MainWindow(QMainWindow):
         self._table_guard = False
         self._spin_guard = False
         self._combo_guard = False
+        self._day_guard = False
         self._slider_dragging = False
         self._preview_seq = 0
         self._closing = False
@@ -419,6 +422,16 @@ class MainWindow(QMainWindow):
         self.lbl_meta = QLabel("Событие не выбрано")
         self.lbl_meta.setWordWrap(True)
         event_layout.addWidget(self.lbl_meta)
+        day_row = QHBoxLayout()
+        day_row.addWidget(QLabel("День"))
+        self.combo_day = QComboBox()
+        self.combo_day.setMinimumWidth(180)
+        self.combo_day.currentIndexChanged.connect(self._day_changed)
+        day_row.addWidget(self.combo_day, 1)
+        self.lbl_day_hint = QLabel("")
+        self.lbl_day_hint.setStyleSheet("color:#8a96a3;")
+        day_row.addWidget(self.lbl_day_hint)
+        event_layout.addLayout(day_row)
         self.lbl_cal = QLabel("Старт записи: —")
         self.lbl_cal.setWordWrap(True)
         self.lbl_cal.setStyleSheet("color:#8a96a3;")
@@ -521,7 +534,7 @@ class MainWindow(QMainWindow):
 
         video_group = QGroupBox("Видео — вспомогательное")
         video_group_layout = QVBoxLayout(video_group)
-        self.btn_local_video = self._button("Загрузить видео из Zoom…", self._open_local_video)
+        self.btn_local_video = self._button("Загрузить видео с компьютера…", self._open_local_video)
         self.btn_local_video.setMinimumHeight(40)
         self.btn_local_video.setStyleSheet("QPushButton{font-weight:600;padding:8px 12px;}")
         video_group_layout.addWidget(self.btn_local_video)
@@ -613,29 +626,30 @@ class MainWindow(QMainWindow):
                         base_end=float(item.get("base_end") or 0.0),
                         source=str(item.get("source") or "manual"),
                         include=bool(item.get("include", True)),
+                        date=str(item.get("date") or ""),
                     )
                 )
             self.current_event = ev if (ev.event_id or ev.title or ev.duels) else None
-            self.duels = ev.duels if self.current_event else []
             self.source_mode = str(data.get("source") or "")
             self.json_path = str(data.get("json_path") or "")
+            self.day = str(data.get("day") or "")
+            self.day_starts = {
+                str(key): int(value)
+                for key, value in (data.get("day_starts") or {}).items()
+            }
+            if self.day and self.day not in self.day_starts and ev.recording_start_ms:
+                self.day_starts[self.day] = ev.recording_start_ms
+            self._populate_days(self.day)
+            self._apply_day(self.day, calibrate=False)
             self.shift = float(data.get("shift") or 0.0)
-            saved_selected = int(data.get("selected") if data.get("selected") is not None else -1)
-            target = saved_selected if 0 <= saved_selected < len(self.duels) else (-1 if not self.duels else 0)
-            self.selected = target
-            if self.current_event:
-                meta = f"{self.current_event.title} · {self.current_event.date}"
-                if self.current_event.start_time:
-                    meta += " " + self.current_event.start_time[:5]
-                meta += f" · {len(self.duels)} поединков"
-                self.lbl_meta.setText(meta)
-                self._update_cal_label()
-            self._populate_table()
             self._spin_guard = True
             self.spin_shift.setValue(self.shift)
             self._spin_guard = False
+            saved_selected = int(data.get("selected") if data.get("selected") is not None else -1)
             if self.duels:
-                self._select_duel(target if target >= 0 else 0, seek=False)
+                target = saved_selected if 0 <= saved_selected < len(self.duels) else 0
+                self._select_duel(target, seek=False)
+            self._populate_table()
             self.timeline.set_data(self.duels, 0.0, self.selected, self.shift, 0.0)
             video_path = str(data.get("video_path") or "")
             if video_path and Path(video_path).is_file():
@@ -673,8 +687,11 @@ class MainWindow(QMainWindow):
                     "base_end": d.base_end,
                     "source": d.source,
                     "include": d.include,
+                    "date": d.date,
                 }
             )
+        if ev is not None and self.day and ev.recording_start_ms:
+            self.day_starts[self.day] = ev.recording_start_ms
         return {
             "version": 1,
             "saved_at": datetime.now().isoformat(timespec="seconds"),
@@ -692,6 +709,8 @@ class MainWindow(QMainWindow):
             "media_title": ev.media_title if ev else "",
             "selected": self.selected,
             "shift": self.shift,
+            "day": self.day,
+            "day_starts": dict(self.day_starts),
             "duels": duels,
         }
 
@@ -721,9 +740,6 @@ class MainWindow(QMainWindow):
     def _bootstrap(self) -> None:
         if self._restore_session:
             self._restore_last_session()
-        if not self.cfg.token.strip():
-            self.open_settings(required=True)
-            return
         self.refresh_events()
 
     def keyPressEvent(self, event) -> None:
@@ -787,7 +803,7 @@ class MainWindow(QMainWindow):
 
     # ----------------------------- settings / events -----------------------------
 
-    def open_settings(self, required: bool = False) -> None:
+    def open_settings(self) -> None:
         dlg = SettingsDialog(self.cfg, self)
         if dlg.exec() == QDialog.Accepted:
             self.cfg = dlg.result_config()
@@ -801,14 +817,16 @@ class MainWindow(QMainWindow):
             if self.combo_preset.findText(self.cfg.preset) < 0:
                 self.combo_preset.addItem(self.cfg.preset)
             self.combo_preset.setCurrentText(self.cfg.preset)
-            if self.cfg.token:
-                self.refresh_events()
-        elif required:
-            self._status("Без токена доступен только режим JSON + локальный файл")
+            self.refresh_events()
 
     def refresh_events(self) -> None:
+        self.cfg.resolve_access()
+        self.client = PortalClient(self.cfg.api_base, self.cfg.token)
+        self.cache = VideoCache(self.cfg.cache_dir, self.cfg.token)
         if not self.cfg.token:
-            self.open_settings(required=True)
+            self._status(
+                "Нет доступа к порталу: выполните kvault unlock и нажмите «Обновить»"
+            )
             return
         self._status("Загрузка мероприятий…")
         self.btn_refresh.setEnabled(False)
@@ -817,13 +835,9 @@ class MainWindow(QMainWindow):
     def _events_failed(self, text: str) -> None:
         self.btn_refresh.setEnabled(True)
         if "токен" in text.lower():
-            self._status("Токен отклонён")
-            if QMessageBox.question(
-                self,
-                "Доступ",
-                "Портал отклонил токен. Открыть настройки?",
-            ) == QMessageBox.Yes:
-                self.open_settings(required=True)
+            self._status(
+                "Портал отклонил доступ: проверьте PORTAL_ORG_PASSWORD в kvault и нажмите «Обновить»"
+            )
         else:
             self._error(text)
 
@@ -832,13 +846,15 @@ class MainWindow(QMainWindow):
         self.events = [
             ev
             for ev in events
-            if str(ev.get("eventType", "")).strip().lower() == "онлайн"
-            and str(ev.get("status", "")).strip().lower() == "проведено"
+            if str(ev.get("status", "")).strip().lower() == "проведено"
         ]
         self._combo_guard = True
         self.combo.clear()
         for ev in self.events:
             label = f"{ev.get('title', '')} — {ev.get('startsOn', '')}"
+            kind = str(ev.get("eventType", "")).strip()
+            if kind and kind.lower() != "онлайн":
+                label += f" · {kind}"
             if ev.get("startsAt"):
                 label += " " + str(ev["startsAt"])[:5]
             label += f" ({ev.get('duelCount', 0)})"
@@ -866,7 +882,7 @@ class MainWindow(QMainWindow):
         elif self._skip_auto_event:
             self._status("Продолжаем прошлую сессию")
         else:
-            self._status("Нет проведённых онлайн-мероприятий с поединками")
+            self._status("Нет проведённых мероприятий с поединками")
         self._skip_auto_event = False
         self._restore_session = None
 
@@ -881,30 +897,97 @@ class MainWindow(QMainWindow):
         self._status(f"Загрузка мероприятия #{event_id}…")
         self._run(lambda: self.client.event(event_id), self._event_loaded)
 
-    def _event_loaded(self, data: dict) -> None:
-        self.source_mode = "api"
-        self.json_path = ""
-        self.current_event = EventState.from_api(data, self.cfg.tail_sec)
-        self.duels = self.current_event.duels
+    def _populate_days(self, preferred: str) -> None:
+        ev = self.current_event
+        days = ev.dates() if ev else []
+        self._day_guard = True
+        self.combo_day.clear()
+        for day in days:
+            self.combo_day.addItem(_fmt_day(day), day)
+        self._day_guard = False
+        self.combo_day.setEnabled(len(days) > 1)
+        self.lbl_day_hint.setText("" if days else "даты поединков не заданы")
+        target = preferred if preferred in days else (days[0] if days else "")
+        if target:
+            index = self.combo_day.findData(target)
+            if index >= 0:
+                self._day_guard = True
+                self.combo_day.setCurrentIndex(index)
+                self._day_guard = False
+        self.day = target
+
+    def _day_changed(self, index: int) -> None:
+        if self._day_guard or index < 0:
+            return
+        day = str(self.combo_day.itemData(index) or "")
+        if day == self.day:
+            return
+        self._apply_day(day, calibrate=True)
+
+    def _apply_day(self, day: str, calibrate: bool) -> None:
+        ev = self.current_event
+        if ev is None:
+            self.duels = []
+            self._populate_table()
+            return
+        if self.day and self.day != day and ev.recording_start_ms:
+            self.day_starts[self.day] = ev.recording_start_ms
+        self.day = day
+        ev.recording_start_ms = self.day_starts.get(day, 0)
+        ev.recording_start_source = "auto" if ev.recording_start_ms else "api"
+        if day:
+            if calibrate and self.duration and ev.auto_calibrate_day(day, self.duration, self.cfg.tail_sec):
+                self.day_starts[day] = ev.recording_start_ms
+            else:
+                ev.recompute_day(day, self.cfg.tail_sec)
+        else:
+            ev.recompute_base_times(self.cfg.tail_sec)
+        self.duels = ev.duels_for_day(day) if day else list(ev.duels)
         self.shift = 0.0
         self._spin_guard = True
         self.spin_shift.setValue(0.0)
         self._spin_guard = False
-        meta = f"{self.current_event.title} · {self.current_event.date}"
-        if self.current_event.start_time:
-            meta += " " + self.current_event.start_time[:5]
-        meta += f" · {len(self.duels)} поединков"
-        self.lbl_meta.setText(meta)
+        self.selected = 0 if self.duels else -1
+        self._update_meta()
         self._update_cal_label()
         self._populate_table()
         if self.duels:
             self._select_duel(0, seek=False)
         self.timeline.set_data(self.duels, self.duration, self.selected, self.shift, 0.0)
+        self._schedule_session_save()
+
+    def _update_meta(self) -> None:
+        ev = self.current_event
+        if ev is None:
+            self.lbl_meta.setText("Событие не выбрано")
+            return
+        days = ev.dates()
+        meta = f"{ev.title} · {self.day or ev.date}"
+        if ev.start_time:
+            meta += " " + ev.start_time[:5]
+        meta += f" · {len(self.duels)} поединков"
+        if self.source_mode == "json":
+            meta += " · JSON"
+        if len(days) > 1:
+            meta += f" · день {days.index(self.day) + 1} из {len(days)}"
+        self.lbl_meta.setText(meta)
+
+    def _event_loaded(self, data: dict) -> None:
+        self.source_mode = "api"
+        self.json_path = ""
+        self.current_event = EventState.from_api(data, self.cfg.tail_sec)
+        self.shift = 0.0
+        self.day_starts = {}
+        self._spin_guard = True
+        self.spin_shift.setValue(0.0)
+        self._spin_guard = False
+        self._populate_days("")
+        self._apply_day(self.day, calibrate=False)
         self._status("Мероприятие загружено")
         if self.current_event.media_url:
             self._load_remote_video(self.current_event.media_url, self.current_event.media_title)
         else:
-            self._status("На портале нет ссылки на видео — загрузите запись дня из Zoom")
+            self._status("На портале нет ссылки на видео — выберите локальный файл записи")
         self._schedule_session_save()
 
     def _load_remote_video(self, url: str, title: str) -> None:
@@ -947,24 +1030,22 @@ class MainWindow(QMainWindow):
             self._error(f"Не удалось прочитать JSON: {exc}")
             return
         self.duels = self.current_event.duels
+        self.day = ""
+        self.day_starts = {}
         self.shift = 0.0
         self._spin_guard = True
         self.spin_shift.setValue(0.0)
         self._spin_guard = False
-        self.lbl_meta.setText(f"{self.current_event.title} · JSON · {len(self.duels)} поединков")
-        self._update_cal_label()
-        self._populate_table()
-        if self.duels:
-            self._select_duel(0, seek=False)
-        self.timeline.set_data(self.duels, self.duration, self.selected, self.shift, 0.0)
+        self._populate_days("")
+        self._apply_day(self.day, calibrate=False)
         self._status("JSON загружен")
         self._schedule_session_save()
 
     def _open_local_video(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Загрузить запись дня (Zoom)",
-            str(Path.home() / "Documents" / "Zoom"),
+            "Загрузить запись дня",
+            str(Path.home() / "Downloads"),
             "Видео (*.mp4 *.mov *.mkv *.webm *.m4v);;Все файлы (*)",
         )
         if path:
@@ -1015,12 +1096,22 @@ class MainWindow(QMainWindow):
         except (MpvError, Exception) as exc:
             self._error(f"mpv не открыл видео: {exc}")
             return
-        if (
-            not self._restoring
-            and self.current_event
-            and self.current_event.auto_calibrate(self.duration, self.cfg.tail_sec)
-        ):
-            self.duels = self.current_event.duels
+        calibrated = False
+        if not self._restoring and self.current_event:
+            if self.day:
+                calibrated = self.current_event.auto_calibrate_day(
+                    self.day, self.duration, self.cfg.tail_sec
+                )
+                if calibrated:
+                    self.day_starts[self.day] = self.current_event.recording_start_ms
+            else:
+                calibrated = self.current_event.auto_calibrate(self.duration, self.cfg.tail_sec)
+        if calibrated:
+            self.duels = (
+                self.current_event.duels_for_day(self.day)
+                if self.day
+                else self.current_event.duels
+            )
             self._populate_table()
             if self.duels:
                 self._select_duel(0, seek=False)
@@ -1136,10 +1227,17 @@ class MainWindow(QMainWindow):
         if not self.current_event or not self.duration:
             self._status("Сначала загрузите видео")
             return
-        if not self.current_event.auto_calibrate(self.duration, self.cfg.tail_sec, force=True):
+        ev = self.current_event
+        if self.day:
+            ok = ev.auto_calibrate_day(self.day, self.duration, self.cfg.tail_sec, force=True)
+        else:
+            ok = ev.auto_calibrate(self.duration, self.cfg.tail_sec, force=True)
+        if not ok:
             self._status("Нет данных протокола для автостарта")
             return
-        self.duels = self.current_event.duels
+        if self.day:
+            self.day_starts[self.day] = ev.recording_start_ms
+        self.duels = ev.duels_for_day(self.day) if self.day else ev.duels
         self.shift = 0.0
         self._spin_guard = True
         self.spin_shift.setValue(0.0)
@@ -1426,7 +1524,7 @@ class MainWindow(QMainWindow):
             if end - start < 0.05:
                 continue
             ctx = {
-                "дата": self.current_event.date if self.current_event else "",
+                "дата": self.day or (self.current_event.date if self.current_event else ""),
                 "мероприятие": self.current_event.title if self.current_event else "",
                 "номер": str(duel.order),
                 "игрок1": duel.p1,
@@ -1494,18 +1592,19 @@ class MainWindow(QMainWindow):
             self._error("Сначала выберите видео")
             return
         if not self.cfg.token:
-            self._error("Нет токена портала: проверьте настройки доступа")
+            self._error("Нет доступа к порталу: выполните kvault unlock и нажмите «Обновить»")
             return
         included = [d for d in self.duels if d.include]
         if not included:
             self._error("Нет отмеченных поединков")
             return
+        day_date = self.day or self.current_event.date
         out_dir = Path(self.cfg.output_dir)
         items: list[UploadItem] = []
         missing: list[str] = []
         for duel in included:
             ctx = {
-                "дата": self.current_event.date,
+                "дата": day_date,
                 "мероприятие": self.current_event.title,
                 "номер": str(duel.order),
                 "игрок1": duel.p1,
@@ -1521,23 +1620,29 @@ class MainWindow(QMainWindow):
         if missing:
             self._error("Сначала нарежьте выбранные поединки. Нет файлов:\n" + "\n".join(missing))
             return
+        day_title = day_video_title(self.current_event.title, self.video_path.name)
+        if len(self.current_event.dates()) > 1 and day_date:
+            day_title = f"{Path(day_title).stem} {_fmt_day(day_date)}.mp4"
         items.insert(
             0,
             UploadItem(
                 self.video_path,
                 "day",
                 0,
-                day_video_title(self.current_event.title, self.video_path.name),
+                day_title,
             ),
         )
         total_mb = sum(item.path.stat().st_size for item in items) / (1024 * 1024)
-        folder_name = drive_folder_name(self.current_event.title, self.current_event.date)
+        folder_name = drive_folder_name(self.current_event.title, day_date)
         plan = UploadPlan(
             event_id=self.current_event.event_id,
             event_title=self.current_event.title,
             folder_name=folder_name,
             items=items,
-            portal_url=self.cfg.api_base.rstrip("/") + "/?p=events",
+            portal_url=(
+                self.cfg.api_base.rstrip("/")
+                + f"/?p=events&event={self.current_event.event_id}"
+            ),
             tg_chat_id=int(self.cfg.tg_chat_id),
             tg_topic_id=int(self.cfg.tg_topic_id),
             cleanup_local=self.chk_cleanup.isChecked(),

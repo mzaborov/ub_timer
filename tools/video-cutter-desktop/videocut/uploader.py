@@ -23,17 +23,22 @@ class UploadError(RuntimeError):
 
 def day_video_title(event_title: str, source_name: str) -> str:
     match = re.search(r"(?:онлайн\s*#?\s*|#\s*)(\d+)", event_title, re.I)
-    return f"Онлайн {match.group(1)}.mp4" if match else Path(source_name).name
+    if match:
+        return f"Онлайн {match.group(1)}.mp4"
+    title = event_title.strip()
+    return f"{title}.mp4" if title else Path(source_name).name
 
 
 def drive_folder_name(event_title: str, event_date: str) -> str:
     match = re.search(r"(?:онлайн\s*#?\s*|#\s*)(\d+)", event_title, re.I)
-    number = match.group(1) if match else ""
-    if number:
-        date = event_date.strip()
+    date = event_date.strip()
+    if match:
         suffix = f" {date}" if date else ""
-        return f"Онлайн #{number}{suffix} Управленческие поединки"
-    return event_title.strip() or "Онлайн"
+        return f"Онлайн #{match.group(1)}{suffix} Управленческие поединки"
+    title = event_title.strip() or "Управленческие поединки"
+    if date and date not in title:
+        return f"{title} {date}"
+    return title
 
 
 @dataclass

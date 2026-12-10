@@ -86,23 +86,31 @@ class AppConfig:
             try:
                 raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 for key, value in raw.items():
-                    if hasattr(cfg, key):
+                    if hasattr(cfg, key) and key != "token":
                         setattr(cfg, key, value)
             except (OSError, ValueError):
                 pass
-        env_token = os.environ.get("UB_VIDEOCUT_TOKEN", "").strip()
-        if not env_token:
-            env_token = os.environ.get("PORTAL_ORG_PASSWORD", "").strip()
-        if env_token:
-            cfg.token = env_token
-        elif not cfg.token:
-            cfg.token = token_from_kvault()
+        cfg.resolve_access()
         return cfg
+
+    def resolve_access(self) -> None:
+        """Адрес и токен берутся только из окружения или kvault, не из файла."""
+        base = os.environ.get("UB_VIDEOCUT_API_URL", "").strip()
+        if base:
+            self.api_base = base.rstrip("/")
+        token = os.environ.get("UB_VIDEOCUT_TOKEN", "").strip()
+        if not token:
+            token = os.environ.get("PORTAL_ORG_PASSWORD", "").strip()
+        if not token:
+            token = token_from_kvault()
+        self.token = token.strip()
 
     def save(self) -> None:
         APP_DIR.mkdir(parents=True, exist_ok=True)
+        data = asdict(self)
+        data["token"] = ""
         CONFIG_PATH.write_text(
-            json.dumps(asdict(self), ensure_ascii=False, indent=2),
+            json.dumps(data, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
